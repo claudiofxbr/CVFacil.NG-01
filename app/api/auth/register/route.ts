@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { randomUUID } from 'node:crypto';
-import { sql } from '../../../../lib/neon';
+import { sql, describeDbError } from '../../../../lib/neon';
 import { hashPassword } from '../../../../lib/password';
 import { createSession, SESSION_COOKIE, sessionCookieOptions } from '../../../../lib/session';
 import { clientIp, AUTH_MAX_ATTEMPTS, AUTH_WINDOW_MS } from '../../../../lib/authRateLimit';
@@ -61,7 +61,7 @@ export async function POST(req: Request) {
     res.cookies.set(SESSION_COOKIE, token, sessionCookieOptions(maxAge));
     return res;
   } catch (e) {
-    console.error('auth/register falhou:', e instanceof Error ? e.name : 'erro');
+    console.error('auth/register falhou:', describeDbError(e));
     return NextResponse.json({ error: 'AUTH_UNAVAILABLE' }, { status: 503 });
   }
 }
