@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { sql, describeDbError } from '../../../../lib/neon';
+import { sql } from '../../../../lib/neon';
+import { describeDbError } from '../../../../lib/dbErrorLog';
 import { verifyPassword, verifyDummy } from '../../../../lib/password';
 import { createSession, SESSION_COOKIE, sessionCookieOptions } from '../../../../lib/session';
 import { clientIp, AUTH_MAX_ATTEMPTS, AUTH_WINDOW_MS } from '../../../../lib/authRateLimit';
