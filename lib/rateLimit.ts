@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { sql } from './neon';
+import { sql, describeDbError } from './neon';
 
 /**
  * Limitador persistente no Neon (tabela rate_limits), compartilhado entre reinícios e instâncias.
@@ -45,7 +45,7 @@ async function cleanupIfDue(now: number): Promise<void> {
 }
 
 function warnFallback(e: unknown): void {
-  console.warn('rate-limit: banco indisponível, usando memória por processo', e instanceof Error ? e.name : 'erro');
+  console.warn('rate-limit: banco indisponível, usando memória por processo', describeDbError(e));
 }
 
 // ---- fallback em memória (janela deslizante) ----
