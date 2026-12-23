@@ -1,4 +1,4 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createPublicKey, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import type { Plan } from './plans';
 
 /**
@@ -159,15 +159,54 @@ function isSafeHttpsUrl(v: string): boolean {
 
 // ----------------------------------------------------------- notificações
 
-/** x-authenticity-token = SHA-256 hex de `{token}-{corpo bruto}` (doc: confirmar-autenticidade-da-notificacao). */
-export function verifyAuthenticity(rawBody: string, headerValue: string | null): boolean {
-  const secret = process.env.PAGBANK_TOKEN;
-  if (!secret || !headerValue) return false;
-  const expected = createHash('sha256').update(`${secret}-${rawBody}`).digest('hex');
-  const given = headerValue.trim().toLowerCase();
-  const a = Buffer.from(expected, 'utf8');
-  const b = Buffer.from(given, 'utf8');
-  return a.length === b.length && timingSafeEqual(a, b);
+const PUBLIC_KEY_TTL_MS = 60 * 60 * 1000;
+const MAX_SIGNATURES = 5;
+const publicKeyCache = new Map<string, { key: KeyObject; expiresAt: number }>();
+
+/** Chave pública do webhook (SPKI em Base64), em cache por ambiente. Falha nunca é cacheada. */
+async function webhookPublicKey(): Promise<KeyObject> {
+  const base = pagBankBaseUrl();
+  const hit = publicKeyCache.get(base);
+  if (hit && hit.expiresAt > Date.now()) return hit.key;
+  const json = await request('GET', '/public-keys?type=webhook');
+  const b64 = typeof json?.public_key === 'string' ? json.public_key : '';
+  if (!b64) throw new PagBankError('PSP_BAD_RESPONSE');
+  const key = createPublicKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'spki' });
+  publicKeyCache.set(base, { key, expiresAt: Date.now() + PUBLIC_KEY_TTL_MS });
+  return key;
+}
+
+export function __resetPublicKeyCacheForTests(): void {
+  publicKeyCache.clear();
+}
+
+/**
+ * Autenticidade da notificação (header x-payload-signature): ECDSA P-256 + SHA-256 sobre o CORPO BRUTO em UTF-8,
+ * assinatura Base64 em DER. O header pode trazer várias assinaturas separadas por vírgula (rotação de chave);
+ * basta uma válida. Fonte: developer.pagbank.com.br/reference/validacao-de-autenticidade.
+ * Qualquer falha (sem header, chave indisponível, assinatura inválida) devolve false, sem lançar exceção.
+ */
+export async function verifyPayloadSignature(rawBody: string, headerValue: string | null): Promise<boolean> {
+  if (!headerValue || !process.env.PAGBANK_TOKEN) return false;
+  const candidates = headerValue.split(',').map((s) => s.trim()).filter(Boolean).slice(0, MAX_SIGNATURES);
+  if (candidates.length === 0) return false;
+  let key: KeyObject;
+  try {
+    key = await webhookPublicKey();
+  } catch (e) {
+    console.error('pagbank: chave pública do webhook indisponível', e instanceof Error ? e.name : 'erro');
+    return false;
+  }
+  const data = Buffer.from(rawBody, 'utf8');
+  return candidates.some((sig) => isValidSignature(key, data, sig));
+}
+
+function isValidSignature(key: KeyObject, data: Buffer, sigBase64: string): boolean {
+  try {
+    return cryptoVerify('sha256', data, key, Buffer.from(sigBase64, 'base64'));
+  } catch {
+    return false;
+  }
 }
 
 export interface PaymentFacts {
@@ -239,23 +278,3 @@ export async function resolvePaymentFacts(notificationId: unknown): Promise<Paym
   return { referenceId, paid, paidAmountCents: paid && allKnown ? total : null };
 }
 
-/**
- * DIAGNÓSTICO da assinatura (só booleanos e tamanhos; nunca token, header nem corpo): quais fórmulas
- * casariam com o header recebido. Usado para descobrir como o PagBank assina no sandbox.
- */
-export function diagnoseAuthenticity(rawBody: string, headerValue: string | null): Record<string, boolean | number> {
-  const secret = process.env.PAGBANK_TOKEN || '';
-  const given = (headerValue || '').trim().toLowerCase();
-  const sha = (v: string) => createHash('sha256').update(v).digest('hex');
-  const match = (expected: string) => given.length > 0 && expected === given;
-  return {
-    hasHeader: headerValue !== null,
-    headerLength: given.length,
-    bodyLength: rawBody.length,
-    tokenDashBody: match(sha(`${secret}-${rawBody}`)), // fórmula documentada (atual)
-    tokenBody: match(sha(`${secret}${rawBody}`)),
-    bodyDashToken: match(sha(`${rawBody}-${secret}`)),
-    tokenDashTrimmedBody: match(sha(`${secret}-${rawBody.trim()}`)),
-    hmacBodyKeyToken: match(createHmac('sha256', secret).update(rawBody).digest('hex')),
-  };
-}
