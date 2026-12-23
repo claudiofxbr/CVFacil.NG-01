@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createHash, randomUUID } from 'node:crypto';
-import { diagnoseAuthenticity, resolvePaymentFacts, verifyAuthenticity } from '../../../../../lib/pagbank';
+import { resolvePaymentFacts, verifyPayloadSignature } from '../../../../../lib/pagbank';
 import { getOrderByReference, getOrderOwnerEmail, isEventProcessed, recordEvent } from '../../../../../lib/orders';
 import { emailMayUseSandboxPayments, releaseIfConfirmed } from '../../../../../lib/paymentRelease';
 import { clientIp } from '../../../../../lib/authRateLimit';
@@ -14,22 +14,17 @@ const CANDIDATE_ID_RE = /^(ORDE|CHEC)_[A-Za-z0-9-]{4,70}$/;
 /**
  * Notificações do PagBank.
  *
- * DECISÃO CONSCIENTE (assinatura): no sandbox o x-authenticity-token real NÃO casou com a fórmula documentada
- * (SHA-256 de `{token}-{corpo}`) e o plano nunca era liberado. A barreira de verdade é a RECONSULTA na API do
- * PagBank (reference_id, valor pago em centavos, status PAID, trava de ambiente). Por isso:
- *  - assinatura válida: processa normalmente;
- *  - assinatura inválida: NÃO concede a partir do corpo; só extrai um id candidato (ORDE_/CHEC_) e processa pela
- *    mesma reconsulta, com limite por IP (30/min) e sem registrar evento enquanto nada foi decidido
- *    (para um corpo repetido por terceiros não "queimar" a deduplicação de uma notificação legítima);
- *  - assinatura inválida e sem id candidato: 401.
- * Um atacante sem assinatura no máximo faz o servidor consultar o PagBank; nunca consegue conceder plano.
+ * Assinatura: header x-payload-signature (ECDSA sobre o corpo bruto). Assinatura válida: processa normalmente.
+ * Assinatura ausente ou inválida: NÃO concede a partir do corpo. Só extrai um id candidato (ORDE_/CHEC_) e processa
+ * pela reconsulta na API do PagBank, com limite por IP (30/min) e sem registrar evento enquanto nada foi decidido
+ * (um corpo repetido por terceiros não "queima" a deduplicação de uma notificação legítima). Sem id candidato: 401.
  */
 export async function POST(req: Request) {
   const raw = await req.text();
   if (raw.length > MAX_BODY_CHARS) return NextResponse.json({ error: 'PAYLOAD_TOO_LARGE' }, { status: 413 });
 
-  const header = req.headers.get('x-authenticity-token');
-  const signed = verifyAuthenticity(raw, header);
+  const header = req.headers.get('x-payload-signature');
+  const signed = await verifyPayloadSignature(raw, header);
 
   let body: any = null;
   try {
@@ -39,9 +34,11 @@ export async function POST(req: Request) {
   }
 
   if (!signed) {
-    // Diagnóstico seguro: só booleanos e tamanhos (nunca token, header nem corpo).
+    // Diagnóstico seguro: só booleanos e tamanhos (nunca assinatura, corpo nem segredo).
     console.warn('pagbank webhook: assinatura inválida', JSON.stringify({
-      ...diagnoseAuthenticity(raw, header),
+      hasHeader: header !== null,
+      headerLength: header?.length ?? 0,
+      bodyLength: raw.length,
       contentType: req.headers.get('content-type') || null,
       origin: req.headers.get('x-product-origin') || null,
     }));

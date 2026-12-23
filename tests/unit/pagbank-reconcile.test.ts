@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { createHash } from 'node:crypto';
+import { generateKeyPairSync } from 'node:crypto';
 import { createPayDb } from '../helpers/fakePayDb';
 
 const session = vi.hoisted(() => ({ user: null as any }));
@@ -9,7 +9,7 @@ vi.mock('../../lib/session', async (orig) => ({ ...(await orig<any>()), getSessi
 
 import { GET as orderStatus } from '../../app/api/payments/orders/[id]/route';
 import { POST as webhook } from '../../app/api/payments/pagbank/webhook/route';
-import { resolvePaymentFacts, diagnoseAuthenticity } from '../../lib/pagbank';
+import { resolvePaymentFacts, verifyPayloadSignature, __resetPublicKeyCacheForTests } from '../../lib/pagbank';
 import { __resetPaymentsSchemaForTests } from '../../lib/payments';
 import { __resetRateLimitStoreForTests } from '../../lib/rateLimit';
 
@@ -17,6 +17,8 @@ const TOKEN = 'tok-teste-nao-real-0123456789';
 const REF = 'cvf_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const CHEC = 'CHEC_11111111-2222-3333-4444-555555555555';
 const ORDE = 'ORDE_66666666-7777-8888-9999-000000000000';
+const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const PUBLIC_KEY_B64 = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 
 // Formas REAIS observadas no sandbox (campos relevantes).
 const checkoutPaid = (over: any = {}) => ({
@@ -43,7 +45,7 @@ const seedOrder = (over: any = {}) => {
 };
 const getStatus = (id = 'ord-aaaaaaaa-1') => orderStatus(new Request('http://x/o'), { params: Promise.resolve({ id }) });
 
-beforeEach(() => {
+beforeEach(async () => {
   payDb.reset(); session.user = { id: 'u1', email: 'dono@x.com' };
   payDb.users.push({ id: 'u1', email: 'dono@x.com', plan: 'free', pdf_imports_used: 0 });
   __resetPaymentsSchemaForTests(); __resetRateLimitStoreForTests();
@@ -51,6 +53,7 @@ beforeEach(() => {
   routes = {
     [`/checkouts/${CHEC}`]: () => reply(checkoutPaid()),
     [`/orders/${ORDE}`]: () => reply(orderPaid()),
+    '/public-keys?type=webhook': () => reply({ public_key: PUBLIC_KEY_B64, links: [] }),
   };
   fetchMock = vi.fn(async (url: string) => {
     const key = String(url).replace('https://sandbox.api.pagseguro.com', '');
@@ -60,6 +63,10 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
+  // Aquece o cache da chave pública para que as chamadas de cada teste não busquem a chave.
+  __resetPublicKeyCacheForTests();
+  await verifyPayloadSignature('aquecimento', 'a'.repeat(64));
+  fetchMock.mockClear();
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of ['PAGBANK_TOKEN', 'ADMIN_EMAILS', 'PAGBANK_ENV']) delete process.env[k]; });
 
@@ -169,9 +176,9 @@ describe('GET /api/payments/orders/[id] reconcilia pedido pendente', () => {
   });
 });
 
-describe('webhook com assinatura inválida (sandbox real não casou com a fórmula)', () => {
+describe('webhook com assinatura inválida (a reconsulta é a barreira)', () => {
   const send = (body: unknown, headers: Record<string, string> = {}) => webhook(new Request('http://x/hook', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-authenticity-token': 'a'.repeat(64), 'x-product-origin': 'CHECKOUT', 'x-forwarded-for': '34.1.2.3', ...headers },
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-payload-signature': 'a'.repeat(64), 'x-product-origin': 'CHECKOUT', 'x-forwarded-for': '34.1.2.3', ...headers },
     body: JSON.stringify(body),
   }));
 
@@ -217,21 +224,12 @@ describe('webhook com assinatura inválida (sandbox real não casou com a fórmu
   it('diagnóstico no log: só booleanos e tamanhos, nenhum segredo, header ou corpo', async () => {
     seedOrder();
     const body = { id: CHEC, marcador_do_corpo: 'CORPO-SECRETO-XYZ' };
-    await send(body, { 'x-authenticity-token': 'HEADER-SECRETO-ABC' });
+    await send(body, { 'x-payload-signature': 'HEADER-SECRETO-ABC' });
     const logged = JSON.stringify([...(console.warn as any).mock.calls, ...(console.info as any).mock.calls, ...(console.error as any).mock.calls]);
     for (const secret of [TOKEN, 'HEADER-SECRETO-ABC', 'header-secreto-abc', 'CORPO-SECRETO-XYZ', 'dono@x.com']) expect(logged).not.toContain(secret);
-    expect(logged).toContain('tokenDashBody');
     expect(logged).toMatch(/signatureValid\\":false/);
     expect(logged).toMatch(/hasHeader\\":true/);
     expect(logged).toMatch(/headerLength\\":18/);
-  });
-
-  it('diagnoseAuthenticity identifica a fórmula que casa', () => {
-    const raw = '{"id":"ORDE_1"}';
-    const sha = (v: string) => createHash('sha256').update(v).digest('hex');
-    expect(diagnoseAuthenticity(raw, sha(`${TOKEN}-${raw}`))).toMatchObject({ tokenDashBody: true, tokenBody: false, bodyDashToken: false });
-    expect(diagnoseAuthenticity(raw, sha(`${TOKEN}${raw}`))).toMatchObject({ tokenDashBody: false, tokenBody: true });
-    expect(diagnoseAuthenticity(raw, sha(`${raw}-${TOKEN}`))).toMatchObject({ bodyDashToken: true });
-    expect(diagnoseAuthenticity(raw, null)).toMatchObject({ hasHeader: false, headerLength: 0, tokenDashBody: false });
+    expect(logged).toMatch(/bodyLength/);
   });
 });
