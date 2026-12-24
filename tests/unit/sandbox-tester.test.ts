@@ -141,7 +141,7 @@ describe('liberação do plano em sandbox (webhook e reconciliação)', () => {
     });
   };
   const seed = (userId: string) => payDb.orders.push({ id: 'ord-aaaaaaaa-1', user_id: userId, plan_id: 'basico', amount_cents: 1500, reference_id: REF, psp_order_id: 'CHEC_ABCDEF123456', checkout_url: 'https://p/x', status: 'pending', paid_at: null, created_at: Date.now() });
-  const hook = () => webhook(new Request('http://x/hook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-payload-signature': 'a'.repeat(64) }, body: JSON.stringify({ id: 'CHEC_ABCDEF123456' }) }));
+  const hook = () => webhook(new Request('http://x/hook', { method: 'POST', headers: { 'content-type': 'application/json', }, body: JSON.stringify({ id: 'CHEC_ABCDEF123456' }) }));
   const status = (user: any) => { session.user = user; return orderStatus(new Request('http://x/o'), { params: Promise.resolve({ id: 'ord-aaaaaaaa-1' }) }); };
 
   it('webhook: dono testador recebe o plano; dono comum não', async () => {
