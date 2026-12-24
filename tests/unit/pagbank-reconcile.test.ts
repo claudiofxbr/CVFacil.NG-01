@@ -1,5 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { generateKeyPairSync } from 'node:crypto';
 import { createPayDb } from '../helpers/fakePayDb';
 
 const session = vi.hoisted(() => ({ user: null as any }));
@@ -9,7 +8,7 @@ vi.mock('../../lib/session', async (orig) => ({ ...(await orig<any>()), getSessi
 
 import { GET as orderStatus } from '../../app/api/payments/orders/[id]/route';
 import { POST as webhook } from '../../app/api/payments/pagbank/webhook/route';
-import { resolvePaymentFacts, verifyPayloadSignature, __resetPublicKeyCacheForTests } from '../../lib/pagbank';
+import { resolvePaymentFacts } from '../../lib/pagbank';
 import { __resetPaymentsSchemaForTests } from '../../lib/payments';
 import { __resetRateLimitStoreForTests } from '../../lib/rateLimit';
 
@@ -17,8 +16,6 @@ const TOKEN = 'tok-teste-nao-real-0123456789';
 const REF = 'cvf_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const CHEC = 'CHEC_11111111-2222-3333-4444-555555555555';
 const ORDE = 'ORDE_66666666-7777-8888-9999-000000000000';
-const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-const PUBLIC_KEY_B64 = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 
 // Formas REAIS observadas no sandbox (campos relevantes).
 const checkoutPaid = (over: any = {}) => ({
@@ -53,7 +50,6 @@ beforeEach(async () => {
   routes = {
     [`/checkouts/${CHEC}`]: () => reply(checkoutPaid()),
     [`/orders/${ORDE}`]: () => reply(orderPaid()),
-    '/public-keys?type=webhook': () => reply({ public_key: PUBLIC_KEY_B64, links: [] }),
   };
   fetchMock = vi.fn(async (url: string) => {
     const key = String(url).replace('https://sandbox.api.pagseguro.com', '');
@@ -64,8 +60,6 @@ beforeEach(async () => {
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
   // Aquece o cache da chave pública para que as chamadas de cada teste não busquem a chave.
-  __resetPublicKeyCacheForTests();
-  await verifyPayloadSignature('aquecimento', 'a'.repeat(64));
   fetchMock.mockClear();
 });
 afterEach(() => { vi.unstubAllGlobals(); for (const k of ['PAGBANK_TOKEN', 'ADMIN_EMAILS', 'PAGBANK_ENV']) delete process.env[k]; });
@@ -178,7 +172,7 @@ describe('GET /api/payments/orders/[id] reconcilia pedido pendente', () => {
 
 describe('webhook com assinatura inválida (a reconsulta é a barreira)', () => {
   const send = (body: unknown, headers: Record<string, string> = {}) => webhook(new Request('http://x/hook', {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-payload-signature': 'a'.repeat(64), 'x-product-origin': 'CHECKOUT', 'x-forwarded-for': '34.1.2.3', ...headers },
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-product-origin': 'CHECKOUT', 'x-forwarded-for': '34.1.2.3', ...headers },
     body: JSON.stringify(body),
   }));
 
@@ -227,9 +221,7 @@ describe('webhook com assinatura inválida (a reconsulta é a barreira)', () => 
     await send(body, { 'x-payload-signature': 'HEADER-SECRETO-ABC' });
     const logged = JSON.stringify([...(console.warn as any).mock.calls, ...(console.info as any).mock.calls, ...(console.error as any).mock.calls]);
     for (const secret of [TOKEN, 'HEADER-SECRETO-ABC', 'header-secreto-abc', 'CORPO-SECRETO-XYZ', 'dono@x.com']) expect(logged).not.toContain(secret);
-    expect(logged).toMatch(/signatureValid\\":false/);
-    expect(logged).toMatch(/hasHeader\\":true/);
-    expect(logged).toMatch(/headerLength\\":18/);
+    expect(logged).toMatch(/hasCandidate\\":true/);
     expect(logged).toMatch(/bodyLength/);
   });
 });

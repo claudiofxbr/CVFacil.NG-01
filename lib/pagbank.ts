@@ -1,4 +1,3 @@
-import { createPublicKey, verify as cryptoVerify, type KeyObject } from 'node:crypto';
 import type { Plan } from './plans';
 
 /**
@@ -152,58 +151,6 @@ function isSafeHttpsUrl(v: string): boolean {
   try {
     const u = new URL(v);
     return u.protocol === 'https:' && !u.username && !u.password;
-  } catch {
-    return false;
-  }
-}
-
-// ----------------------------------------------------------- notificações
-
-const PUBLIC_KEY_TTL_MS = 60 * 60 * 1000;
-const MAX_SIGNATURES = 5;
-const publicKeyCache = new Map<string, { key: KeyObject; expiresAt: number }>();
-
-/** Chave pública do webhook (SPKI em Base64), em cache por ambiente. Falha nunca é cacheada. */
-async function webhookPublicKey(): Promise<KeyObject> {
-  const base = pagBankBaseUrl();
-  const hit = publicKeyCache.get(base);
-  if (hit && hit.expiresAt > Date.now()) return hit.key;
-  const json = await request('GET', '/public-keys?type=webhook');
-  const b64 = typeof json?.public_key === 'string' ? json.public_key : '';
-  if (!b64) throw new PagBankError('PSP_BAD_RESPONSE');
-  const key = createPublicKey({ key: Buffer.from(b64, 'base64'), format: 'der', type: 'spki' });
-  publicKeyCache.set(base, { key, expiresAt: Date.now() + PUBLIC_KEY_TTL_MS });
-  return key;
-}
-
-export function __resetPublicKeyCacheForTests(): void {
-  publicKeyCache.clear();
-}
-
-/**
- * Autenticidade da notificação (header x-payload-signature): ECDSA P-256 + SHA-256 sobre o CORPO BRUTO em UTF-8,
- * assinatura Base64 em DER. O header pode trazer várias assinaturas separadas por vírgula (rotação de chave);
- * basta uma válida. Fonte: developer.pagbank.com.br/reference/validacao-de-autenticidade.
- * Qualquer falha (sem header, chave indisponível, assinatura inválida) devolve false, sem lançar exceção.
- */
-export async function verifyPayloadSignature(rawBody: string, headerValue: string | null): Promise<boolean> {
-  if (!headerValue || !process.env.PAGBANK_TOKEN) return false;
-  const candidates = headerValue.split(',').map((s) => s.trim()).filter(Boolean).slice(0, MAX_SIGNATURES);
-  if (candidates.length === 0) return false;
-  let key: KeyObject;
-  try {
-    key = await webhookPublicKey();
-  } catch (e) {
-    console.error('pagbank: chave pública do webhook indisponível', e instanceof Error ? e.name : 'erro');
-    return false;
-  }
-  const data = Buffer.from(rawBody, 'utf8');
-  return candidates.some((sig) => isValidSignature(key, data, sig));
-}
-
-function isValidSignature(key: KeyObject, data: Buffer, sigBase64: string): boolean {
-  try {
-    return cryptoVerify('sha256', data, key, Buffer.from(sigBase64, 'base64'));
   } catch {
     return false;
   }
