@@ -179,8 +179,8 @@ describe('login', () => {
     const other = await login(post('/api/auth/login', { email: 'a@b.com', password: PW }, { 'x-forwarded-for': '9.9.9.9' }));
     expect(other.status).toBe(200);
   });
-  it('corpo inválido -> 401 genérico; falha de banco -> 503 sem vazar detalhe', async () => {
-    expect((await login(new Request('http://x/l', { method: 'POST', body: 'nao-json' }))).status).toBe(401);
+  it('JSON malformado -> 400; credencial inválida -> 401; falha de banco -> 503 sem vazar detalhe', async () => {
+    expect((await login(new Request('http://x/l', { method: 'POST', body: 'nao-json' }))).status).toBe(400);
     db.fail = true;
     const res = await login(post('/api/auth/login', { email: 'a@b.com', password: PW }));
     expect(res.status).toBe(503);

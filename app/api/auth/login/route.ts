@@ -13,8 +13,9 @@ const invalid = () => NextResponse.json({ error: 'INVALID_CREDENTIALS' }, { stat
 
 export async function POST(req: Request) {
   const body = await readJson(req);
-  const email = normalizeEmail(body?.email);
-  const password = body?.password;
+  if (!body) return NextResponse.json({ error: 'BAD_REQUEST' }, { status: 400 });
+  const email = normalizeEmail(body.email);
+  const password = body.password;
   if (!email || !validPasswordShape(password)) return invalid();
 
   const key = `login:${clientIp(req)}:${email}`;
