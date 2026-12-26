@@ -143,9 +143,8 @@ const ResumeEditor: React.FC<ResumeEditorProps> = ({ resumeId, onBack, initialTe
         const printWindow = window.open('', '_blank');
 
         const tailwindConfig = `
-                <script src="https://cdn.tailwindcss.com"></script>
                 <script>
-                  tailwind.config = {
+                  window.tailwind = { config: {
                     darkMode: 'class',
                     theme: {
                       extend: {
@@ -165,8 +164,9 @@ const ResumeEditor: React.FC<ResumeEditorProps> = ({ resumeId, onBack, initialTe
                         }
                       }
                     }
-                  }
+                  } };
                 </script>
+                <script src="https://cdn.tailwindcss.com"></script>
             `;
 
             const printHtml = `
@@ -208,9 +208,10 @@ const ResumeEditor: React.FC<ResumeEditorProps> = ({ resumeId, onBack, initialTe
                     </div>
                     <script>
                         window.onload = function() {
-                            setTimeout(function() {
-                                window.print();
-                            }, 800);
+                            var ready = document.fonts ? document.fonts.ready : Promise.resolve();
+                            ready.then(function() {
+                                setTimeout(function() { window.print(); }, 300);
+                            });
                         };
                     </script>
                 </body>
