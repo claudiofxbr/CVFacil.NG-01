@@ -286,33 +286,11 @@ const Dashboard: React.FC<{
       const printContent = printRef.current.innerHTML;
       const printWindow = window.open('', '_blank');
 
-      const tailwindConfig = `
-        <script>
-          // Configuração antes do CDN: o Tailwind lê window.tailwind.config ao carregar.
-          window.tailwind = { config: {
-            darkMode: 'class',
-            theme: {
-              extend: {
-                fontFamily: {
-                  sans: ['Inter', 'sans-serif'],
-                  display: ['Outfit', 'sans-serif'],
-                },
-                colors: {
-                  primary: "#d97706", 
-                  secondary: "#c2410c", 
-                  "forest-deep": "#020617", 
-                  "forest-base": "#0f172a", 
-                  "forest-surface": "#1e293b", 
-                  "forest-border": "#334155", 
-                  "stone-200": "#e2e8f0", 
-                  "stone-400": "#94a3b8", 
-                }
-              }
-            }
-          } };
-        </script>
-        <script src="https://cdn.tailwindcss.com"></script>
-      `;
+      // CSS já compilado pelo Tailwind no build do app: copiado para a janela de impressão
+      // (sem CDN). Links viram URL absoluta para resolver fora do contexto do app.
+      const appStyles = Array.from(document.querySelectorAll<HTMLElement>('style, link[rel="stylesheet"]'))
+        .map((node) => (node instanceof HTMLLinkElement ? `<link rel="stylesheet" href="${node.href}">` : node.outerHTML))
+        .join('\n');
 
       const printHtml = `
         <!DOCTYPE html>
@@ -321,7 +299,7 @@ const Dashboard: React.FC<{
           <title>${printingResume?.fullName || 'Currículo'} - CVFacil.NG</title>
           <meta charset="UTF-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          ${tailwindConfig}
+          ${appStyles}
           <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;600;700;800&display=swap" rel="stylesheet">
           <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
           <style>

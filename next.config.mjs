@@ -4,7 +4,7 @@ const isDev = process.env.NODE_ENV !== 'production';
 // preview do currículo roda em srcdoc com <script> próprio. Trocar por nonce exige middleware.
 const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''} https://cdn.tailwindcss.com https://cdnjs.cloudflare.com https://unpkg.com`,
+  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''} https://cdnjs.cloudflare.com https://unpkg.com`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https://lh3.googleusercontent.com https://api.dicebear.com",
