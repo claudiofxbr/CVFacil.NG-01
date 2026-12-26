@@ -1,33 +1,24 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
 import { createPayDb } from '../helpers/fakePayDb';
 
 const payDb = createPayDb();
 vi.mock('../../lib/neon', () => ({ sql: (s: TemplateStringsArray, ...v: any[]) => payDb.sql(s, ...v) }));
 
 import { POST as webhook } from '../../app/api/payments/pagbank/webhook/route';
-import { verifyPayloadSignature, resolvePaymentFacts, __resetPublicKeyCacheForTests } from '../../lib/pagbank';
+import { resolvePaymentFacts } from '../../lib/pagbank';
 import { __resetPaymentsSchemaForTests } from '../../lib/payments';
 
 const TOKEN = 'tok-teste-nao-real-0123456789';
 const REF = 'cvf_00000000000000000000000000000001';
 
-// Par de chaves ECDSA P-256 de teste: simula a chave do PagBank (GET /public-keys?type=webhook).
-const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-const other = generateKeyPairSync('ec', { namedCurve: 'P-256' });
-const PUBLIC_KEY_B64 = pair.publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
-const signWith = (raw: string, key = pair.privateKey) => cryptoSign('sha256', Buffer.from(raw, 'utf8'), key).toString('base64');
-
 let fetchMock: ReturnType<typeof vi.fn>;
 const apiOrder = (over: any = {}) => ({ id: 'ORDE_1111', reference_id: REF, charges: [{ status: 'PAID', amount: { value: 4000 } }], ...over });
 const reply = (json: any, status = 200) => new Response(JSON.stringify(json), { status });
-const isKeyCall = (c: unknown[]) => String(c[0]).includes('/public-keys');
 
-const send = (body: unknown, opts: { sig?: string | null; origin?: string; raw?: string } = {}) => {
+// Notificações não são confiadas pelo corpo: a reconsulta à API decide (sem validação ECDSA).
+const send = (body: unknown, opts: { origin?: string; raw?: string } = {}) => {
   const raw = opts.raw ?? JSON.stringify(body);
   const headers: Record<string, string> = { 'content-type': 'application/json', 'x-product-origin': opts.origin ?? 'ORDER' };
-  const sig = opts.sig === undefined ? signWith(raw) : opts.sig;
-  if (sig !== null) headers['x-payload-signature'] = sig;
   return webhook(new Request('http://x/api/payments/pagbank/webhook', { method: 'POST', headers, body: raw }));
 };
 
@@ -39,72 +30,18 @@ beforeEach(async () => {
   __resetPaymentsSchemaForTests();
   process.env.PAGBANK_TOKEN = TOKEN;
   delete process.env.PAGBANK_ENV;
-  fetchMock = vi.fn(async (url: string) => (String(url).includes('/public-keys')
-    ? reply({ public_key: PUBLIC_KEY_B64, links: [] })
-    : reply(apiOrder())));
+  fetchMock = vi.fn(async () => reply(apiOrder()));
   vi.stubGlobal('fetch', fetchMock);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
   vi.spyOn(console, 'info').mockImplementation(() => {});
-  // Aquece o cache da chave pública: as chamadas de cada teste não incluem a busca da chave.
-  __resetPublicKeyCacheForTests();
-  await verifyPayloadSignature('aquecimento', signWith('aquecimento'));
-  fetchMock.mockClear();
 });
 afterEach(() => { vi.unstubAllGlobals(); delete process.env.PAGBANK_TOKEN; delete process.env.PAGBANK_ENV; delete process.env.ADMIN_EMAILS; });
 
-describe('autenticidade (x-payload-signature, ECDSA P-256 / SHA-256)', () => {
-  it('aceita a assinatura do corpo bruto; rejeita corpo alterado, outra chave, header lixo ou ausente', async () => {
-    const raw = '{"id":"ORDE_1"}';
-    expect(await verifyPayloadSignature(raw, signWith(raw))).toBe(true);
-    expect(await verifyPayloadSignature(raw + ' ', signWith(raw))).toBe(false);
-    expect(await verifyPayloadSignature(raw, signWith(raw, other.privateKey))).toBe(false);
-    expect(await verifyPayloadSignature(raw, 'abc')).toBe(false);
-    expect(await verifyPayloadSignature(raw, null)).toBe(false);
-  });
-
-  it('várias assinaturas separadas por vírgula: basta uma válida (rotação de chave)', async () => {
-    const raw = '{"id":"ORDE_1"}';
-    expect(await verifyPayloadSignature(raw, `${signWith(raw, other.privateKey)}, ${signWith(raw)}`)).toBe(true);
-  });
-
-  it('sem PAGBANK_TOKEN configurado -> false', async () => {
-    const raw = '{"id":"ORDE_1"}';
-    delete process.env.PAGBANK_TOKEN;
-    expect(await verifyPayloadSignature(raw, signWith(raw))).toBe(false);
-  });
-
-  it('chave pública é buscada uma vez e reutilizada (cache)', async () => {
-    const raw = '{"id":"ORDE_1"}';
-    __resetPublicKeyCacheForTests();
-    await verifyPayloadSignature(raw, signWith(raw));
-    await verifyPayloadSignature(raw, signWith(raw));
-    expect(fetchMock.mock.calls.filter(isKeyCall)).toHaveLength(1);
-    expect(String(fetchMock.mock.calls[0][0])).toBe('https://sandbox.api.pagseguro.com/public-keys?type=webhook');
-  });
-
-  it('chave indisponível -> false (sem lançar), e a falha não fica em cache', async () => {
-    const raw = '{"id":"ORDE_1"}';
-    __resetPublicKeyCacheForTests();
-    fetchMock.mockResolvedValueOnce(reply({}, 500));
-    expect(await verifyPayloadSignature(raw, signWith(raw))).toBe(false);
-    expect(await verifyPayloadSignature(raw, signWith(raw))).toBe(true);
-  });
-
-  it('assina o corpo BRUTO: reserializar o JSON muda a assinatura', async () => {
-    const raw = '{ "id" : "ORDE_1111" }';
-    expect(await verifyPayloadSignature(JSON.stringify(JSON.parse(raw)), signWith(raw))).toBe(false);
-    expect(await verifyPayloadSignature(raw, signWith(raw))).toBe(true);
-    expect((await send({}, { raw })).status).toBe(200);
-  });
-});
-
 describe('POST webhook', () => {
-  it('assinatura inválida ou ausente SEM id candidato válido -> 401 sem tocar no banco nem no PSP', async () => {
-    for (const sig of ['0'.repeat(64), 'lixo', null, signWith('{"id":"xyz"}', other.privateKey)]) {
-      expect((await send({ id: 'xyz' }, { sig })).status).toBe(401);
-      expect((await send({ foo: 1 }, { sig })).status).toBe(401);
-    }
+  it('sem id candidato válido -> 401 sem tocar no banco nem no PSP', async () => {
+    expect((await send({ id: 'xyz' })).status).toBe(401);
+    expect((await send({ foo: 1 })).status).toBe(401);
     expect(payDb.calls).toEqual([]);
     expect(fetchMock).not.toHaveBeenCalled();
   });
@@ -118,8 +55,8 @@ describe('POST webhook', () => {
     expect(payDb.events).toHaveLength(1);
   });
 
-  it('assinatura inválida com id válido: não concede a partir do corpo; reconsulta decide', async () => {
-    const res = await send({ id: 'ORDE_1111' }, { sig: '0'.repeat(64) });
+  it('id válido sem confiança no corpo: reconsulta decide', async () => {
+    const res = await send({ id: 'ORDE_1111' });
     expect(res.status).toBe(200);
     expect(payDb.orders[0].status).toBe('paid'); // a API confirma PAID
     expect(payDb.events).toHaveLength(1);
@@ -169,7 +106,7 @@ describe('POST webhook', () => {
     expect(await (await send({ id: 'ORDE_9999' })).json()).toMatchObject({ ignored: true });
     fetchMock.mockResolvedValueOnce(reply({ id: 'CHEC_ABCDEF', reference_id: REF, status: 'ACTIVE' })); // sem charges
     expect(await (await send({ id: 'CHEC_ABCDEF' }, { origin: 'CHECKOUT' })).json()).toMatchObject({ ignored: true });
-    expect(await (await send({ id: '../../etc/passwd' })).json()).toMatchObject({ ignored: true });
+    expect((await send({ id: '../../etc/passwd' })).status).toBe(401);
     expect(payDb.orders[0].status).toBe('pending');
   });
 
@@ -186,8 +123,8 @@ describe('POST webhook', () => {
     expect(payDb.orders[0].status).toBe('paid');
   });
 
-  it('corpo inválido (assinatura ok) -> 400; corpo gigante -> 413', async () => {
-    expect((await send(null, { raw: 'nao-json' })).status).toBe(400);
+  it('corpo inválido -> 401 sem id candidato; corpo gigante -> 413', async () => {
+    expect((await send(null, { raw: 'nao-json' })).status).toBe(401);
     expect((await send(null, { raw: 'x'.repeat(200_001) })).status).toBe(413);
   });
 });
