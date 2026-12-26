@@ -1086,6 +1086,14 @@ const Dashboard: React.FC<{
                           </button>
                       </div>
 
+                      <button
+                          onClick={() => handleDownloadPdf(resume)}
+                          className="mb-4 w-full flex items-center justify-center gap-2 rounded-xl border border-forest-border py-2 text-[11px] font-bold uppercase tracking-wider text-stone-300 hover:bg-primary hover:text-white hover:border-primary transition-colors"
+                      >
+                          <span className="material-symbols-outlined text-[16px]">download</span>
+                          Exportar PDF
+                      </button>
+
                       <div className="mt-auto pt-4 border-t border-forest-border flex justify-between items-center text-[10px]">
                           <div className="flex items-center gap-1.5 text-stone-500">
                               <span className="material-symbols-outlined text-[14px]">history</span>
