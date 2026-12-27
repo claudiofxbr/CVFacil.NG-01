@@ -73,7 +73,7 @@ export async function POST(req: Request) {
     if (outcome === 'blocked') console.error('pagbank webhook: plano não concedido fora de produção (dono não é admin nem testador)', order.id);
 
     // Assinado: registra sempre. Não assinado: só registra quando algo foi efetivamente decidido.
-    if (signed || outcome === 'granted' || outcome === 'already') await recordEvent(randomUUID(), eventId, order.id);
+    if (signed || outcome === 'granted' || outcome === 'already' || outcome === 'declined') await recordEvent(randomUUID(), eventId, order.id);
     return NextResponse.json({ ok: true, ...(outcome === 'mismatch' || outcome === 'blocked' ? { ignored: true } : {}) });
   } catch (e) {
     console.error('pagbank webhook falhou:', e instanceof Error ? e.name : 'erro');

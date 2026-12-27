@@ -125,11 +125,11 @@ describe('POST webhook', () => {
     expect(payDb.events).toHaveLength(1);
   });
 
-  it('o corpo NÃO é confiável: corpo diz PAID mas a API diz outra coisa -> nada é liberado', async () => {
+  it('o corpo NÃO é confiável: corpo diz PAID mas a API diz recusado -> nada é liberado e o pedido vira failed', async () => {
     fetchMock.mockResolvedValue(reply(apiOrder({ charges: [{ status: 'DECLINED', amount: { value: 4000 } }] })));
     const res = await send({ id: 'ORDE_1111', charges: [{ status: 'PAID', amount: { value: 4000 } }] });
     expect(res.status).toBe(200);
-    expect(payDb.orders[0].status).toBe('pending');
+    expect(payDb.orders[0].status).toBe('failed');
     expect(payDb.users[0].plan).toBe('free');
   });
 

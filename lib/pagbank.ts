@@ -215,6 +215,8 @@ export interface PaymentFacts {
   paid: boolean;
   /** Soma em centavos das cobranças PAID, ou null se a API não informou valores. */
   paidAmountCents: number | null;
+  /** true só quando o PagBank recusou a cobrança e nenhuma foi paga (pedido deve ir para `failed`). */
+  declined?: true;
 }
 
 const MAX_CHECKOUT_ORDERS = 5;
@@ -227,10 +229,13 @@ function factsFromOrder(json: any): PaymentFacts | null {
   const paidCharges = charges.filter((c) => c && c.status === 'PAID');
   const amounts = paidCharges.map((c) => c?.amount?.value); // centavos inteiros (ex.: 1500)
   const known = amounts.length > 0 && amounts.every((v) => Number.isSafeInteger(v));
+  const paid = paidCharges.length > 0;
+  const declined = !paid && charges.some((c) => c?.status === 'DECLINED');
   return {
     referenceId,
-    paid: paidCharges.length > 0,
+    paid,
     paidAmountCents: known ? (amounts as number[]).reduce((sum, v) => sum + v, 0) : null,
+    ...(declined ? { declined: true as const } : {}),
   };
 }
 
@@ -265,16 +270,25 @@ export async function resolvePaymentFacts(notificationId: unknown): Promise<Paym
   let total = 0;
   let allKnown = true;
   let considered = 0;
+  let anyDeclined = false;
   for (const id of orderIds) {
     const facts = factsFromOrder(await request('GET', `/orders/${encodeURIComponent(id)}`));
     if (!facts || facts.referenceId !== referenceId) continue;
     considered += 1;
-    if (!facts.paid) continue;
+    if (!facts.paid) {
+      if (facts.declined) anyDeclined = true;
+      continue;
+    }
     paid = true;
     if (facts.paidAmountCents === null) allKnown = false;
     else total += facts.paidAmountCents;
   }
   if (considered === 0) return null;
-  return { referenceId, paid, paidAmountCents: paid && allKnown ? total : null };
+  return {
+    referenceId,
+    paid,
+    paidAmountCents: paid && allKnown ? total : null,
+    ...(!paid && anyDeclined ? { declined: true as const } : {}),
+  };
 }
 
