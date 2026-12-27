@@ -1,7 +1,7 @@
 import { hitExceeds } from './rateLimit';
 import { isPaymentsProduction, resolvePaymentFacts, type PaymentFacts } from './pagbank';
 import { markOrderPaidAndGrant, getOrderForReconcile } from './orders';
-import type { Order } from './payments';
+import { transitionOrderStatus, type Order } from './payments';
 import { isAdminEmail, isSandboxTesterEmail } from './session';
 
 /**
@@ -18,7 +18,7 @@ export function emailMayUseSandboxPayments(email: string | null | undefined): bo
   return canUseSandboxPayments({ isAdmin: isAdminEmail(email), email });
 }
 
-export type ReleaseOutcome = 'granted' | 'already' | 'not_paid' | 'mismatch' | 'blocked';
+export type ReleaseOutcome = 'granted' | 'already' | 'not_paid' | 'declined' | 'mismatch' | 'blocked';
 
 /**
  * ÚNICO ponto de liberação do plano (webhook e reconciliação). Só concede se, nesta ordem:
@@ -31,7 +31,14 @@ export async function releaseIfConfirmed(
   facts: PaymentFacts,
   ownerMaySandbox: () => Promise<boolean>,
 ): Promise<ReleaseOutcome> {
-  if (!facts.paid) return 'not_paid';
+  if (!facts.paid) {
+    // Recusa confirmada pela API: o pedido pendente vira `failed` (idempotente). Nunca concede plano.
+    if (facts.declined && facts.referenceId === order.reference_id) {
+      await transitionOrderStatus(order.id, 'failed');
+      return 'declined';
+    }
+    return 'not_paid';
+  }
   if (facts.referenceId !== order.reference_id) return 'mismatch';
   if (facts.paidAmountCents !== order.amount_cents) return 'mismatch';
   if (!isPaymentsProduction() && !(await ownerMaySandbox())) return 'blocked';

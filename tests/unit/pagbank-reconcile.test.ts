@@ -233,3 +233,28 @@ describe('webhook com assinatura inválida (a reconsulta é a barreira)', () => 
     expect(logged).toMatch(/bodyLength/);
   });
 });
+
+describe('pagamento recusado pelo PagBank (G-10)', () => {
+  it('cobrança DECLINED -> pedido pendente vira failed, plano não é concedido e a API responde failed', async () => {
+    seedOrder();
+    routes[`/orders/${ORDE}`] = () => reply(orderPaid({ charges: [{ status: 'DECLINED', amount: { value: 1500 } }] }));
+    const res = await getStatus();
+    expect(await res.json()).toMatchObject({ status: 'failed' });
+    expect(payDb.orders[0].status).toBe('failed');
+    expect(payDb.users[0].plan).toBe('free');
+  });
+  it('resolvePaymentFacts marca declined só quando nada foi pago', async () => {
+    routes[`/orders/${ORDE}`] = () => reply(orderPaid({ charges: [{ status: 'DECLINED', amount: { value: 1500 } }] }));
+    expect(await resolvePaymentFacts(CHEC)).toEqual({ referenceId: REF, paid: false, paidAmountCents: null, declined: true });
+  });
+  it('recusa seguida de cobrança PAID no mesmo pedido -> não é recusa, concede normalmente', async () => {
+    seedOrder();
+    routes[`/orders/${ORDE}`] = () => reply(orderPaid({ charges: [
+      { status: 'DECLINED', amount: { value: 1500 } },
+      { status: 'PAID', amount: { value: 1500 } },
+    ] }));
+    expect(await resolvePaymentFacts(CHEC)).toEqual({ referenceId: REF, paid: true, paidAmountCents: 1500 });
+    await getStatus();
+    expect(payDb.orders[0].status).toBe('paid');
+  });
+});
