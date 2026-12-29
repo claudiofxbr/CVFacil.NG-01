@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { withImportQuota } from "../../../../lib/entitlements";
 import { buildAiFailure, isApiKeyUsable, isAuthError } from "../../../../lib/geminiErrors";
 import { GoogleGenAI } from "@google/genai";
+import { validatePdfBase64 } from "../../../../lib/pdfUpload";
 
 async function handle(req: NextRequest) {
   try {
@@ -23,6 +24,14 @@ async function handle(req: NextRequest) {
         { status: 400 }
       );
     }
+    let validatedPdf: string | null = null;
+    if (pdfBase64) {
+      const pdf = validatePdfBase64(pdfBase64);
+      if (!pdf.ok) {
+        return NextResponse.json({ success: false, error: pdf.error, code: pdf.code }, { status: pdf.status });
+      }
+      validatedPdf = pdf.base64;
+    }
 
     const systemPrompt = `Você é um Analista Especialista de RH e Auditor de Extração de Currículos de Alta Fidelidade (CVFacil.NG).
 Sua missão fundamental é extrair com 100% de precisão e fidelidade literal as informações contidas no documento PDF do candidato.
@@ -42,9 +51,8 @@ Regras Críticas e Estritas de Fidelidade:
     let contents: any[] = [];
 
     // Se temos o binário Base64 do PDF, enviamos diretamente ao modelo multimodal
-    if (pdfBase64) {
-      // Limpa qualquer prefixo data:application/pdf;base64,
-      const cleanBase64 = pdfBase64.replace(/^data:application\/pdf;base64,/, '');
+    if (validatedPdf) {
+      const cleanBase64 = validatedPdf;
       contents = [
         {
           role: "user",

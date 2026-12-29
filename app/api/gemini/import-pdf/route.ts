@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { buildAiFailure, isApiKeyUsable, isAuthError } from "../../../../lib/geminiErrors";
 import { NextRequest, NextResponse } from "next/server";
 import { withImportQuota } from "../../../../lib/entitlements";
+import { validatePdfBase64 } from "../../../../lib/pdfUpload";
 
 const resumeSchema = {
   type: Type.OBJECT,
@@ -93,11 +94,16 @@ async function handle(req: NextRequest) {
       }
     });
 
-    const { base64Data } = await req.json();
+    const { base64Data: rawBase64 } = await req.json();
 
-    if (!base64Data) {
+    if (!rawBase64) {
       return NextResponse.json({ error: "Dados em Base64 do PDF não fornecidos." }, { status: 400 });
     }
+    const pdf = validatePdfBase64(rawBase64);
+    if (!pdf.ok) {
+      return NextResponse.json({ success: false, error: pdf.error, code: pdf.code }, { status: pdf.status });
+    }
+    const base64Data = pdf.base64;
 
     const candidateModels = [
       'gemini-3.1-flash-lite',
