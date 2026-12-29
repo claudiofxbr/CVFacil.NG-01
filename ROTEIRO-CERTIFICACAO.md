@@ -281,6 +281,17 @@ Evidências principais:
 - Reprovados: rotação de logs do `cvfacil-ng` não configurada (N-04); sem alerta de `/login` (D-04); backup de `.env` anterior ao deploy de 26/12 não encontrado (D-03).
 - Configuração alterada em teste: `SANDBOX_TESTER_EMAILS` na VPS passou a incluir a Patricia, com backup em `.env.bak-pre-tester-20261227135152`. Pendente de reversão.
 
-Atualização de 29/12/2026: bloqueantes restantes são A-01, A-07, A-18 (Autenticação) e G-24 (pagamento de valor mínimo em produção, sem confirmação de valor, conta e reversão). S-05 e C-10 fechados; C-12 e C-13 seguem pendentes.
+Atualização de 29/12/2026: bloqueantes restantes são A-01, A-18 (Autenticação, exigem e-mail de teste que o responsável controle) e G-24 (pagamento de valor mínimo em produção, sem confirmação de valor, conta e reversão). S-05 e C-10 fechados; C-12 e C-13 seguem pendentes.
+
+Continuação de 29/12/2026 (verificações sem novas ações em produção):
+- A-07: aprovado. `Set-Cookie` da resposta de logout traz `HttpOnly; Secure; SameSite=lax` (mesmas opções do login, `lib/session.ts`).
+- A-17: parcial. TTL de sessão é 7 dias (`SESSION_TTL_SECONDS`) e a consulta exige `expires_at > now()`. Expiração real não foi esperada no tempo.
+- G-03: aprovado. Produção está com `PAGBANK_ENV=sandbox`, então não há token de produção em uso. Consequência: pagamento real (G-24) exige trocar essa variável, decisão a tomar com o responsável.
+- G-06: aprovado por código. `POST /api/payments/checkout` aceita só `planId` e lê o preço de `lib/plans.ts`; campos extras são ignorados.
+- G-12: aprovado por código. A página de retorno consulta o estado real do pedido (`fetchOrderState`) e não assume pagamento.
+- G-20: aprovado por código. Webhook limita 30/min por IP (`hitExceeds`).
+- C-12: reprovado (não crítico). Sem `GEMINI_API_KEY` o editor responde 500 com "GEMINI_API_KEY não configurada no servidor", o que expõe nome interno de configuração. Correção pendente.
+- U-03: a verificar visualmente. Há tema claro/escuro em `Dashboard`, `ResumeEditor` e `ResumePreview`.
+- Pendentes que exigem ação do responsável: A-01, A-18, A-20 a A-23 (e-mail de teste e cadastro), A-24 e A-25 (alteração de dados da conta), G-24, G-25, G-26 (pagamento real e estorno), N-05 (backup Neon, verificação no console), D-02 (teste de rollback em produção).
 
 Decisão final: [ ] GO  [X] NO-GO   Data: 27/12/2026 (atualizada em 29/12/2026)   Responsável: Claudio
